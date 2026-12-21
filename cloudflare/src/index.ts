@@ -660,6 +660,48 @@ export default {
 				return new Response(base64ToBytes(att.data_base64 || ''), { headers });
 			}
 
+			// Backfill: move one row's inline base64 into R2. Ownership is checked
+			// exactly as everywhere else, so a user can only migrate their own
+			// attachments. Idempotent: a row that already has a key is left alone.
+			// The copy is read back and size-checked before the key is recorded,
+			// and data_base64 is deliberately left in place — clearing it is a
+			// separate, explicit step once every row is confirmed readable.
+			const attMigrateMatch = path.match(/^\/api\/attachments\/(\d+)\/migrate$/);
+			if (attMigrateMatch && request.method === 'POST') {
+				const attId = Number(attMigrateMatch[1]);
+				const att = await env.DB.prepare(
+					'SELECT id, note_id, mime_type, r2_key, data_base64 FROM attachments WHERE id = ?1'
+				)
+					.bind(attId)
+					.first<any>();
+				if (!att) return json({ error: 'Not found' }, 404);
+				const note = await loadVisibleNote(env, user.sub, user.email, att.note_id);
+				if (!note) return json({ error: 'Not found' }, 404);
+				if (!note.can_edit) return json({ error: 'View-only access' }, 403);
+				if (att.r2_key) return json({ id: attId, migrated: false, reason: 'already in R2' });
+
+				const bytes = base64ToBytes(att.data_base64 || '');
+				if (bytes.length === 0) return json({ error: 'Nothing to migrate' }, 400);
+
+				const key = `u${user.sub}/n${att.note_id}/${crypto.randomUUID()}`;
+				await env.MEDIA.put(key, bytes, {
+					httpMetadata: { contentType: att.mime_type || 'application/octet-stream' }
+				});
+
+				const check = await env.MEDIA.get(key);
+				const checkSize = check ? (await check.arrayBuffer()).byteLength : -1;
+				if (checkSize !== bytes.length) {
+					await env.MEDIA.delete(key).catch(() => undefined);
+					return json({ error: 'Verification failed', expected: bytes.length, got: checkSize }, 500);
+				}
+
+				await env.DB.prepare('UPDATE attachments SET r2_key = ?1, size_bytes = ?2 WHERE id = ?3')
+					.bind(key, bytes.length, attId)
+					.run();
+
+				return json({ id: attId, migrated: true, bytes: bytes.length, key });
+			}
+
 			if (path === '/api/attachments' && request.method === 'POST') {
 				const { noteId, filename, mimeType, kind, dataBase64 } = (await request.json()) as {
 					noteId: number;
