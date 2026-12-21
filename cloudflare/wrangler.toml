@@ -12,5 +12,9 @@ database_name = "notenest-db"
 database_id = "e5505320-781e-402b-9fb1-a45479743f1c"
 migrations_dir = "migrations"
 
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "notenest-media"
+
 [vars]
 APP_NAME = "NoteNest"
