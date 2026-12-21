@@ -687,6 +687,16 @@
 				sizeBytes: file.size
 			});
 			attachments = [...attachments, saved];
+			// A freshly saved attachment is not covered by loadAttachments, so its
+			// thumbnail URL is built here; otherwise it renders as a blank badge.
+			if (saved.kind === 'image') {
+				try {
+					const url = await apiAttachmentObjectUrl(saved);
+					attUrls = { ...attUrls, [saved.id]: url };
+				} catch {
+					// No thumbnail, but the attachment itself is saved.
+				}
+			}
 		}
 	}
 
