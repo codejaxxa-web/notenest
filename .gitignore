@@ -1,0 +1,36 @@
+# ---- dependencies ----
+node_modules/
+cloudflare/node_modules/
+
+# ---- build output (regenerated, never edited by hand) ----
+build/
+.svelte-kit/
+dist/
+.wrangler/
+
+# ---- Rust / Tauri build artefacts ----
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# ---- compiled binaries & installers ----
+releases/
+*.exe
+*.msi
+
+# ---- secrets: never commit ----
+.env
+.env.*
+.dev.vars
+*.pem
+*.key
+
+# ---- OS / editor noise ----
+.DS_Store
+Thumbs.db
+
+# ---- local backups made during debugging ----
+*.bak-before-*
+
+# NOTE: src/ , cloudflare/ , scripts/ , static/ , branding/ and
+# src-tauri/src/ are SOURCE. They must always be tracked. Do not add
+# them here, and do not let any cleanup script touch them.

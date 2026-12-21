@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="leafGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E4C6FB"/>
+      <stop offset="50%" stop-color="#9B5DE0"/>
+      <stop offset="100%" stop-color="#4A1D75"/>
+    </linearGradient>
+
+    <path id="sparkle" d="M0,-1 C0.28,-0.28 0.28,-0.28 1,0 C0.28,0.28 0.28,0.28 0,1
+                           C-0.28,0.28 -0.28,0.28 -1,0 C-0.28,-0.28 -0.28,-0.28 0,-1 Z"/>
+  </defs>
+
+  <g transform="rotate(-14 512 512)">
+    <!-- stem -->
+    <path d="M 512 900 C 502 928, 486 954, 462 980"
+          fill="none" stroke="#3E1A5C" stroke-width="16" stroke-linecap="round"/>
+
+    <!-- leaf body -->
+    <path d="M 512 140
+             C 620 260, 764 380, 764 560
+             C 764 730, 630 860, 512 900
+             C 394 860, 260 730, 260 560
+             C 260 380, 404 260, 512 140
+             Z"
+          fill="url(#leafGrad)"/>
+
+    <!-- central vein -->
+    <path d="M 512 900 C 500 700, 524 400, 512 150"
+          fill="none" stroke="#3E1A5C" stroke-width="12" stroke-linecap="round" opacity="0.5"/>
+
+    <!-- side veins -->
+    <g stroke="#3E1A5C" stroke-width="9" stroke-linecap="round" fill="none" opacity="0.45">
+      <path d="M 509 700 C 470 682, 420 645, 380 605"/>
+      <path d="M 513 560 C 460 542, 400 505, 340 465"/>
+      <path d="M 516 385 C 472 366, 424 336, 384 306"/>
+
+      <path d="M 515 700 C 554 682, 604 645, 644 605"/>
+      <path d="M 511 560 C 564 542, 624 505, 684 465"/>
+      <path d="M 508 385 C 552 366, 600 336, 640 306"/>
+    </g>
+
+    <!-- glitter: big sparkles -->
+    <use href="#sparkle" transform="translate(430,320) scale(52)" fill="#FFFFFF" opacity="0.95"/>
+    <use href="#sparkle" transform="translate(620,650) scale(48)" fill="#F6ECFF" opacity="0.9"/>
+
+    <!-- glitter: medium sparkles -->
+    <use href="#sparkle" transform="translate(560,430) scale(30)" fill="#FFFFFF" opacity="0.9"/>
+    <use href="#sparkle" transform="translate(385,610) scale(28)" fill="#FFFFFF" opacity="0.85"/>
+    <use href="#sparkle" transform="translate(505,760) scale(26)" fill="#F6ECFF" opacity="0.85"/>
+
+    <!-- glitter: small sparkles -->
+    <use href="#sparkle" transform="translate(475,245) scale(16)" fill="#FFFFFF" opacity="0.85"/>
+    <use href="#sparkle" transform="translate(655,505) scale(15)" fill="#FFFFFF" opacity="0.8"/>
+    <use href="#sparkle" transform="translate(350,455) scale(14)" fill="#F6ECFF" opacity="0.8"/>
+    <use href="#sparkle" transform="translate(555,825) scale(14)" fill="#FFFFFF" opacity="0.8"/>
+
+    <!-- glitter: tiny dust dots -->
+    <g fill="#FFFFFF">
+      <circle cx="405" cy="385" r="6" opacity="0.8"/>
+      <circle cx="605" cy="385" r="5" opacity="0.75"/>
+      <circle cx="450" cy="555" r="5" opacity="0.7"/>
+      <circle cx="585" cy="585" r="6" opacity="0.75"/>
+      <circle cx="425" cy="705" r="5" opacity="0.7"/>
+      <circle cx="600" cy="710" r="5" opacity="0.7"/>
+      <circle cx="500" cy="305" r="5" opacity="0.7"/>
+      <circle cx="485" cy="855" r="4" opacity="0.65"/>
+    </g>
+  </g>
+</svg>

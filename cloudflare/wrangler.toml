@@ -1,0 +1,16 @@
+name = "notenest-cloud"
+main = "src/index.ts"
+compatibility_date = "2025-02-14"
+
+[assets]
+directory = "../build"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "notenest-db"
+database_id = "e5505320-781e-402b-9fb1-a45479743f1c"
+migrations_dir = "migrations"
+
+[vars]
+APP_NAME = "NoteNest"
