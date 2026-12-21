@@ -363,6 +363,46 @@ export function revokeAttachmentUrl(url: string | undefined) {
 	if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
 }
 
+/**
+ * Moves this user's own attachments off the old inline-base64 path and into
+ * R2, a few at a time, in the background.
+ *
+ * Attachments used to be stored as base64 text inside D1. Rows written that
+ * way still work — the Worker reads either path — but they bloat the database
+ * and the largest ones sit near D1's row ceiling. Each account can only
+ * migrate its own rows, so this runs when that user is signed in rather than
+ * through any privileged sweep across everyone's data.
+ *
+ * Deliberately gentle: it stops at the first failure rather than retrying in a
+ * loop, caps the work per session, and pauses between files so a slow phone is
+ * not tied up. Whatever is left is picked up next time the app is opened.
+ */
+export async function runAttachmentBackfill(maxPerSession = 25): Promise<void> {
+	if (!isCloudActive()) return;
+
+	let pending: number[];
+	try {
+		pending = await cloudFetch<number[]>('/api/attachments/pending-migration');
+	} catch {
+		return;
+	}
+	if (!Array.isArray(pending) || pending.length === 0) return;
+
+	const { url, token } = getCloudConfig();
+	for (const id of pending.slice(0, maxPerSession)) {
+		try {
+			const res = await fetch(`${url}/api/attachments/${id}/migrate`, {
+				method: 'POST',
+				headers: { Authorization: `Bearer ${token}` }
+			});
+			if (!res.ok) return; // stop on the first problem; try again next session
+		} catch {
+			return;
+		}
+		await new Promise((resolve) => setTimeout(resolve, 400));
+	}
+}
+
 export async function apiDeleteAttachment(id: number): Promise<void> {
 	if (isCloudActive()) {
 		await cloudFetch(`/api/attachments/${id}`, { method: 'DELETE' });

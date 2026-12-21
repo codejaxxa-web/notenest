@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '../lib/theme.css';
 	import { onMount } from 'svelte';
+	import { runAttachmentBackfill } from '../lib/api';
 	import InstallSheet from '../lib/components/InstallSheet.svelte';
 	import NoteBot from '../lib/components/NoteBot.svelte';
 
@@ -51,6 +52,13 @@
 				.catch(() => undefined);
 		};
 		checkForUpdate();
+
+		// Move any of this user's attachments that are still stored inline into
+		// R2. Runs once per app start, in the background, and never blocks the UI.
+		// Delayed so it does not compete with the first paint or the note load.
+		const backfillTimer = setTimeout(() => {
+			void runAttachmentBackfill();
+		}, 4000);
 		const onVisible = () => {
 			if (document.visibilityState === 'visible') checkForUpdate();
 		};
@@ -60,6 +68,7 @@
 		return () => {
 			document.removeEventListener('visibilitychange', onVisible);
 			clearInterval(updateTimer);
+			clearTimeout(backfillTimer);
 		};
 	});
 

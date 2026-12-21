@@ -660,6 +660,17 @@ export default {
 				return new Response(base64ToBytes(att.data_base64 || ''), { headers });
 			}
 
+			// Which of this user's own attachments are still on the old inline
+			// path. Scoped to user_id, so it can only ever report their own rows.
+			if (path === '/api/attachments/pending-migration' && request.method === 'GET') {
+				const { results } = await env.DB.prepare(
+					'SELECT id FROM attachments WHERE user_id = ?1 AND r2_key IS NULL ORDER BY id ASC LIMIT 200'
+				)
+					.bind(user.sub)
+					.all<{ id: number }>();
+				return json(results.map((r) => r.id));
+			}
+
 			// Backfill: move one row's inline base64 into R2. Ownership is checked
 			// exactly as everywhere else, so a user can only migrate their own
 			// attachments. Idempotent: a row that already has a key is left alone.
