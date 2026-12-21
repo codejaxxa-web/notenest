@@ -10,6 +10,7 @@ import {
 export interface Env {
 	DB: D1Database;
 	ASSETS: Fetcher;
+	MEDIA: R2Bucket;
 	JWT_SECRET?: string;
 	GEMINI_API_KEY?: string;
 	AI?: any;
@@ -46,6 +47,14 @@ function toBase64Url(bytes: Uint8Array): string {
 function fromBase64Url(str: string): Uint8Array {
 	const pad = str.length % 4 === 0 ? '' : '='.repeat(4 - (str.length % 4));
 	const bin = atob(str.replace(/-/g, '+').replace(/_/g, '/') + pad);
+	const out = new Uint8Array(bin.length);
+	for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+	return out;
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+	if (!b64) return new Uint8Array(0);
+	const bin = atob(b64);
 	const out = new Uint8Array(bin.length);
 	for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
 	return out;
@@ -597,14 +606,22 @@ export default {
 				}
 			}
 
-			// --- ATTACHMENTS (stored in D1) ---
+			// --- ATTACHMENTS (bytes in R2, metadata in D1) ---
+			// Rows written before the move still hold their bytes as base64 in
+			// D1 and have r2_key NULL. Both paths are read here so nothing breaks
+			// while the backfill runs.
 			if (path === '/api/attachments' && request.method === 'GET') {
 				const noteId = Number(url.searchParams.get('noteId'));
 				if (!noteId) return json({ error: 'noteId required' }, 400);
 				const note = await loadVisibleNote(env, user.sub, user.email, noteId);
 				if (!note) return json({ error: 'Not found' }, 404);
+				// R2-backed rows return an empty data_base64 on purpose: the client
+				// fetches their bytes from /api/attachments/:id/content, so opening
+				// a note no longer downloads every attachment in full.
 				const { results } = await env.DB.prepare(
-					'SELECT id, note_id, filename, mime_type, kind, data_base64, size_bytes, created_at ' +
+					'SELECT id, note_id, filename, mime_type, kind, size_bytes, created_at, ' +
+						"CASE WHEN r2_key IS NULL THEN data_base64 ELSE '' END AS data_base64, " +
+						'CASE WHEN r2_key IS NULL THEN 0 ELSE 1 END AS in_r2 ' +
 						'FROM attachments WHERE note_id = ?1 ORDER BY id ASC'
 				)
 					.bind(noteId)
@@ -612,39 +629,89 @@ export default {
 				return json(results);
 			}
 
+			const attContentMatch = path.match(/^\/api\/attachments\/(\d+)\/content$/);
+			if (attContentMatch && request.method === 'GET') {
+				const attId = Number(attContentMatch[1]);
+				const att = await env.DB.prepare(
+					'SELECT note_id, filename, mime_type, r2_key, data_base64 FROM attachments WHERE id = ?1'
+				)
+					.bind(attId)
+					.first<any>();
+				if (!att) return json({ error: 'Not found' }, 404);
+				// Same visibility rule as the note the attachment belongs to.
+				const note = await loadVisibleNote(env, user.sub, user.email, att.note_id);
+				if (!note) return json({ error: 'Not found' }, 404);
+
+				const headers: Record<string, string> = {
+					'Content-Type': att.mime_type || 'application/octet-stream',
+					'Content-Disposition': `inline; filename="${String(att.filename || 'file').replace(/"/g, '')}"`,
+					// private: an attachment belongs to one account, so it must never
+					// sit in a shared cache.
+					'Cache-Control': 'private, max-age=31536000, immutable',
+					...CORS_HEADERS
+				};
+
+				if (att.r2_key) {
+					const obj = await env.MEDIA.get(att.r2_key);
+					if (!obj) return json({ error: 'Not found' }, 404);
+					return new Response(obj.body, { headers });
+				}
+
+				return new Response(base64ToBytes(att.data_base64 || ''), { headers });
+			}
+
 			if (path === '/api/attachments' && request.method === 'POST') {
-				const { noteId, filename, mimeType, kind, dataBase64, sizeBytes } = (await request.json()) as {
+				const { noteId, filename, mimeType, kind, dataBase64 } = (await request.json()) as {
 					noteId: number;
 					filename: string;
 					mimeType: string;
 					kind: string;
 					dataBase64: string;
-					sizeBytes: number;
+					sizeBytes?: number;
 				};
 				const note = await loadVisibleNote(env, user.sub, user.email, noteId);
 				if (!note) return json({ error: 'Not found' }, 404);
 				if (!note.can_edit) return json({ error: 'View-only access' }, 403);
+
+				const bytes = base64ToBytes(dataBase64);
+				if (bytes.length === 0) return json({ error: 'Empty file' }, 400);
+
+				// Bytes go to R2; D1 keeps metadata and the key only. size_bytes is
+				// taken from the decoded length rather than trusting the client.
+				const key = `u${user.sub}/n${noteId}/${crypto.randomUUID()}`;
+				await env.MEDIA.put(key, bytes, {
+					httpMetadata: { contentType: mimeType || 'application/octet-stream' }
+				});
+
 				const row = await env.DB.prepare(
-					'INSERT INTO attachments (user_id, note_id, filename, mime_type, kind, data_base64, size_bytes) ' +
-						'VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ' +
-						'RETURNING id, note_id, filename, mime_type, kind, data_base64, size_bytes, created_at'
+					'INSERT INTO attachments (user_id, note_id, filename, mime_type, kind, data_base64, size_bytes, r2_key) ' +
+						"VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7) " +
+						"RETURNING id, note_id, filename, mime_type, kind, '' AS data_base64, size_bytes, created_at, 1 AS in_r2"
 				)
-					.bind(user.sub, noteId, filename, mimeType, kind, dataBase64, sizeBytes)
+					.bind(user.sub, noteId, filename, mimeType, kind, bytes.length, key)
 					.first<any>();
 
+				if (!row) {
+					// Never leave an object with no row pointing at it.
+					await env.MEDIA.delete(key).catch(() => undefined);
+					return json({ error: 'Could not save attachment' }, 500);
+				}
 				return json(row, 201);
 			}
 
 			const attMatch = path.match(/^\/api\/attachments\/(\d+)$/);
 			if (attMatch && request.method === 'DELETE') {
 				const attId = Number(attMatch[1]);
-				const att = await env.DB.prepare('SELECT note_id FROM attachments WHERE id = ?1')
+				const att = await env.DB.prepare('SELECT note_id, r2_key FROM attachments WHERE id = ?1')
 					.bind(attId)
 					.first<any>();
 				if (!att) return json({ ok: true });
 				const note = await loadVisibleNote(env, user.sub, user.email, att.note_id);
 				if (!note) return json({ error: 'Not found' }, 404);
 				await env.DB.prepare('DELETE FROM attachments WHERE id = ?1').bind(attId).run();
+				// Row first, then the object. An orphaned object is harmless; a row
+				// pointing at a missing object is not.
+				if (att.r2_key) await env.MEDIA.delete(att.r2_key).catch(() => undefined);
 				return json({ ok: true });
 			}
 

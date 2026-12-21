@@ -296,6 +296,73 @@ export async function apiAddAttachment(params: {
 	return invoke<Attachment>('add_attachment', params);
 }
 
+function base64ToBuffer(b64: string): ArrayBuffer {
+	const bin = atob(b64);
+	// Allocate the ArrayBuffer directly: a Uint8Array's .buffer is typed
+	// ArrayBufferLike, which TypeScript 5.7+ will not accept as a BlobPart.
+	const buf = new ArrayBuffer(bin.length);
+	const out = new Uint8Array(buf);
+	for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+	return buf;
+}
+
+/**
+ * Raw bytes for an attachment.
+ *
+ * Rows written before attachments moved to R2 still carry their bytes inline
+ * as base64, and the Tauri build always does, so that path is used when it is
+ * there. Otherwise the bytes come from the Worker, which streams them out of
+ * R2. The request needs the Bearer token, which an <img src> cannot send, so
+ * the caller turns these bytes into an object URL rather than pointing the
+ * element at the endpoint directly. A token in the URL would leak into logs
+ * and history, so it is never done that way.
+ */
+export async function apiAttachmentBytes(att: Attachment): Promise<ArrayBuffer> {
+	if (att.data_base64) return base64ToBuffer(att.data_base64);
+
+	const { url, token } = getCloudConfig();
+	if (!url || !token) throw new Error('Not signed in.');
+
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+	let res: Response;
+	try {
+		res = await fetch(`${url}/api/attachments/${att.id}/content`, {
+			headers: { Authorization: `Bearer ${token}` },
+			cache: 'no-store',
+			signal: controller.signal
+		});
+	} catch (err) {
+		throw new Error(
+			(err as Error)?.name === 'AbortError'
+				? 'Timed out loading the attachment.'
+				: 'Could not reach NoteNest Cloud.'
+		);
+	} finally {
+		clearTimeout(timer);
+	}
+
+	if (res.status === 401) {
+		clearCloudSession();
+		throw new AuthError('Session expired — please sign in again.');
+	}
+	if (!res.ok) throw new Error(`Could not load ${att.filename}.`);
+	return res.arrayBuffer();
+}
+
+/**
+ * An object URL for an attachment. Caller must revoke it when done — see
+ * revokeAttachmentUrl, which ignores data: URLs safely.
+ */
+export async function apiAttachmentObjectUrl(att: Attachment): Promise<string> {
+	const bytes = await apiAttachmentBytes(att);
+	return URL.createObjectURL(new Blob([bytes], { type: att.mime_type }));
+}
+
+export function revokeAttachmentUrl(url: string | undefined) {
+	if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
+}
+
 export async function apiDeleteAttachment(id: number): Promise<void> {
 	if (isCloudActive()) {
 		await cloudFetch(`/api/attachments/${id}`, { method: 'DELETE' });

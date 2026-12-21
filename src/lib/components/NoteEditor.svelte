@@ -2,7 +2,13 @@
 	import { onMount } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-	import { apiAddAttachment, apiDeleteAttachment, apiListAttachments } from '../api';
+	import {
+		apiAddAttachment,
+		apiAttachmentObjectUrl,
+		apiDeleteAttachment,
+		apiListAttachments,
+		revokeAttachmentUrl
+	} from '../api';
 	import { notesStore } from '../stores/notes.svelte';
 	import { foldersStore } from '../stores/folders.svelte';
 	import { formatTimestamp } from '../format';
@@ -36,6 +42,11 @@
 	let clipFeedbackTimer: ReturnType<typeof setTimeout> | undefined;
 
 	let attachments = $state<Attachment[]>([]);
+	// id -> object URL for image thumbnails. Attachments now live in R2 and are
+	// fetched with the auth token, so they cannot be pointed at directly from an
+	// <img src>. Every blob URL created here must be revoked, or the browser
+	// holds the bytes for the life of the tab.
+	let attUrls = $state<Record<number, string>>({});
 	let previewing = $state<Attachment | null>(null);
 	let dragOver = $state(false);
 	let dragDepth = 0;
@@ -138,11 +149,34 @@
 		};
 	});
 
+	function revokeAttUrls() {
+		for (const url of Object.values(attUrls)) revokeAttachmentUrl(url);
+		attUrls = {};
+	}
+
 	async function loadAttachments(noteId: number) {
+		revokeAttUrls();
 		try {
 			attachments = await apiListAttachments(noteId);
 		} catch {
 			attachments = [];
+			return;
+		}
+		// Only images need bytes up front, for the thumbnail. PDFs and HTML are
+		// fetched when the preview opens, so opening a note stays light.
+		for (const att of attachments) {
+			if (att.kind !== 'image') continue;
+			if (notesStore.activeNoteId !== noteId) return; // moved on already
+			try {
+				const url = await apiAttachmentObjectUrl(att);
+				if (notesStore.activeNoteId !== noteId) {
+					revokeAttachmentUrl(url);
+					return;
+				}
+				attUrls = { ...attUrls, [att.id]: url };
+			} catch {
+				// Leave this one without a thumbnail rather than failing the note.
+			}
 		}
 	}
 
@@ -345,6 +379,7 @@
 			document.removeEventListener('selectionchange', onSelectionChange);
 			clearTimeout(saveTimer);
 			clearTimeout(clipFeedbackTimer);
+			revokeAttUrls();
 		};
 	});
 
@@ -659,6 +694,9 @@
 		e.stopPropagation();
 		await apiDeleteAttachment(id);
 		attachments = attachments.filter((a) => a.id !== id);
+		revokeAttachmentUrl(attUrls[id]);
+		const { [id]: _removed, ...rest } = attUrls;
+		attUrls = rest;
 		if (previewing?.id === id) {
 			previewing = null;
 		}
@@ -1045,12 +1083,10 @@
 								}
 							}}
 						>
-							{#if att.kind === 'image'}
-								<img
-									src="data:{att.mime_type};base64,{att.data_base64}"
-									alt={att.filename}
-									class="att-thumb"
-								/>
+							{#if att.kind === 'image' && attUrls[att.id]}
+								<img src={attUrls[att.id]} alt={att.filename} class="att-thumb" />
+							{:else if att.kind === 'image'}
+								<div class="att-badge image">IMG</div>
 							{:else}
 								<div class="att-badge {att.kind}">{att.kind.toUpperCase()}</div>
 							{/if}

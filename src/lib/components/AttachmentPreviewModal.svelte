@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { apiAttachmentBytes } from '../api';
 	import type { Attachment } from '../types';
 
 	let {
@@ -11,33 +12,44 @@
 
 	let htmlShowSource = $state(false);
 
-	const blobUrl = $derived.by(() => {
-		const bin = atob(attachment.data_base64);
-		const bytes = new Uint8Array(bin.length);
-		for (let i = 0; i < bin.length; i++) {
-			bytes[i] = bin.charCodeAt(i);
-		}
-		const blob = new Blob([bytes], { type: attachment.mime_type });
-		return URL.createObjectURL(blob);
-	});
-
-	const htmlSource = $derived.by(() => {
-		if (attachment.kind !== 'html') return '';
-		try {
-			const bin = atob(attachment.data_base64);
-			const bytes = new Uint8Array(bin.length);
-			for (let i = 0; i < bin.length; i++) {
-				bytes[i] = bin.charCodeAt(i);
-			}
-			return new TextDecoder().decode(bytes);
-		} catch {
-			return '';
-		}
-	});
+	// Attachment bytes live in R2 now, so they are fetched with the auth token
+	// rather than decoded from the row. Rows written before the move still
+	// carry base64 inline, and apiAttachmentBytes handles either.
+	let blobUrl = $state('');
+	let htmlSource = $state('');
+	let loadError = $state('');
+	let loading = $state(true);
 
 	$effect(() => {
-		const url = blobUrl;
-		return () => URL.revokeObjectURL(url);
+		const att = attachment;
+		let cancelled = false;
+		let created = '';
+
+		blobUrl = '';
+		htmlSource = '';
+		loadError = '';
+		loading = true;
+
+		(async () => {
+			try {
+				const buf = await apiAttachmentBytes(att);
+				if (cancelled) return;
+				created = URL.createObjectURL(new Blob([buf], { type: att.mime_type }));
+				blobUrl = created;
+				if (att.kind === 'html') htmlSource = new TextDecoder().decode(buf);
+			} catch (err) {
+				if (!cancelled) loadError = (err as Error)?.message || 'Could not load this attachment.';
+			} finally {
+				if (!cancelled) loading = false;
+			}
+		})();
+
+		// Revoking matters here: a preview can hold several MB, and without this
+		// the browser keeps them until the tab closes.
+		return () => {
+			cancelled = true;
+			if (created) URL.revokeObjectURL(created);
+		};
 	});
 
 	function downloadAttachment() {
@@ -83,7 +95,11 @@
 		</header>
 
 		<div class="modal-body">
-			{#if attachment.kind === 'image'}
+			{#if loadError}
+				<p class="preview-state">{loadError}</p>
+			{:else if loading}
+				<p class="preview-state">Loading…</p>
+			{:else if attachment.kind === 'image'}
 				<img src={blobUrl} alt={attachment.filename} class="preview-img" />
 			{:else if attachment.kind === 'pdf'}
 				<iframe src={blobUrl} title={attachment.filename} class="preview-frame"></iframe>
@@ -237,6 +253,14 @@
 		border: none;
 		border-radius: 8px;
 		background: #ffffff;
+	}
+
+	.preview-state {
+		margin: auto;
+		padding: 32px;
+		color: var(--text-secondary, #b6a892);
+		font-size: 0.9rem;
+		text-align: center;
 	}
 
 	.html-source {
